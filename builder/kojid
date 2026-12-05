@@ -6138,6 +6138,30 @@ class CreaterepoTask(BaseTaskHandler):
             cmd.append('--arch-expand')
         if os.path.isfile(groupdata):
             cmd.extend(['-g', groupdata])
+        cache_prefix = os.environ.get('PMC_CACHE_REPLACEMENT_PREFIX')
+        try:
+            with open('/etc/koji/pmc-cache/use-pmc-cache') as f:
+                use_cache = f.read().strip().lower() == 'true'
+        except FileNotFoundError:
+            use_cache = False
+        if cache_prefix and use_cache:
+            if not cmd[0].endswith('mergerepo_c'):
+                raise koji.GenericError('PMC cache mapping requires mergerepo_c')
+            health = cache_prefix.split('/azurelinux/')[0] + '/healthz'
+            for attempt in range(3):
+                try:
+                    requests.get(health, timeout=5, verify=self.options.serverca).raise_for_status()
+                    break
+                except requests.RequestException as error:
+                    failure = error
+                    if attempt < 2:
+                        time.sleep(2)
+            else:
+                self.logger.warning('PMC cache is unhealthy (%s); publishing PMC URLs', failure)
+                use_cache = False
+        if cache_prefix and use_cache:
+            cmd.extend(['--repo-prefix-search', 'https://packages.microsoft.com/azurelinux/',
+                        '--repo-prefix-replace', cache_prefix])
         for repo in repos:
             cmd.extend(['-r', repo])
 
